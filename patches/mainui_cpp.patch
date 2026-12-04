@@ -1,0 +1,148 @@
+diff --git a/BaseMenu.cpp b/BaseMenu.cpp
+index db9e8bd..50736ba 100755
+--- a/BaseMenu.cpp
++++ b/BaseMenu.cpp
+@@ -1248,2 +1248,7 @@ void UI_Init( void )
+ 	uiStatic.renderPicbuttonText = ( gMenu.m_gameinfo.flags & GFL_RENDER_PICBUTTON_TEXT ) || czds;
++
++	// 한국어화: 영문 그림 버튼·제목 대신 번역된 글자를 본고딕으로 그린다
++	uiStatic.renderBannerText = UI_KoreanFontsActive();
++	if( uiStatic.renderBannerText )
++		uiStatic.renderPicbuttonText = true;
+ 	uiStatic.hideBanners = czds;
+diff --git a/BaseMenu.h b/BaseMenu.h
+index 31d9107..2c8c20a 100755
+--- a/BaseMenu.h
++++ b/BaseMenu.h
+@@ -135,2 +135,3 @@ typedef struct
+ 	bool hideBanners;
++	bool renderBannerText; // 한국어화: 제목 그림 대신 글자로 그림
+ 	bool backgroundTopLeft;
+diff --git a/MenuStrings.cpp b/MenuStrings.cpp
+index f72f2cf..fddb450 100644
+--- a/MenuStrings.cpp
++++ b/MenuStrings.cpp
+@@ -481,2 +481,5 @@ static void Localize_InitLanguage( const char *language )
+ 	Localize_AddToDictionary( gamedir,  language );
++
++	// 한국어화: 스팀 번역에 없는 문구를 보충하는 cs16client_<언어>.txt (있을 때만)
++	Localize_AddToDictionary( "cs16client", language );
+ }
+diff --git a/controls/Framework.cpp b/controls/Framework.cpp
+index 194bf94..0ef2b5f 100644
+--- a/controls/Framework.cpp
++++ b/controls/Framework.cpp
+@@ -230,3 +230,3 @@ void CMenuFramework::CMenuBannerBitmap::SetPicture(const char *pic)
+ {
+-	if( uiStatic.lowmemory || uiStatic.hideBanners )
++	if( uiStatic.lowmemory || uiStatic.hideBanners || uiStatic.renderBannerText )
+ 		return;
+diff --git a/font/BaseFontBackend.h b/font/BaseFontBackend.h
+index ff53fa9..c8f607b 100644
+--- a/font/BaseFontBackend.h
++++ b/font/BaseFontBackend.h
+@@ -76,2 +76,3 @@ public:
+ 	inline int GetTall() const         { return m_iTall; }
++	inline int GetBlur() const         { return m_iBlur; } // 한국어화: 흐림 글꼴 구분용
+ 	inline const char *GetName() const { return m_szName; }
+diff --git a/font/FontManager.cpp b/font/FontManager.cpp
+index 971cab5..13d8f1f 100644
+--- a/font/FontManager.cpp
++++ b/font/FontManager.cpp
+@@ -31,2 +31,15 @@ GNU General Public License for more details.
+ #include "utflib.h"
++#include "korean_glyphs.h"
++
++// 한국어화: 본고딕(Noto Sans CJK KR) 부분 글꼴이 게임 폴더에 있으면 모든 메뉴·HUD 글꼴을 이 글꼴로 바꾼다
++#define KOREAN_FONT_REGULAR "gfx/fonts/NotoSansCJKkr-Regular-cs16.otf"
++#define KOREAN_FONT_BOLD    "gfx/fonts/NotoSansCJKkr-Bold-cs16.otf"
++
++bool UI_KoreanFontsActive( void )
++{
++	static int cached = -1;
++	if( cached < 0 )
++		cached = EngFuncs::FileExists( KOREAN_FONT_REGULAR ) ? 1 : 0;
++	return cached != 0;
++}
+ 
+@@ -458,2 +471,28 @@ void CFontManager::UploadTextureForFont(CBaseFont *font)
+ 
++	if( UI_KoreanFontsActive() )
++	{
++		// 한국어화: 라틴·키릴 문자에 더해 상용 한글 2,350자, 한글 호환 자모, 자주 쓰는 기호를 미리 그려 둔다
++		charRange_t koreanRange[] =
++		{
++		{ 0x0020, 0x007E, NULL, 0 }, // ascii printable range (+space)
++		{ 0x00A0, 0x00FF, NULL, 0 }, // latin-1 supplement
++		{ 0x0100, 0x017F, NULL, 0 }, // latin extended a
++		{ 0x0400, 0x045F, NULL, 0 }, // cyrillic range
++		{ 0x3131, 0x318E, NULL, 0 }, // hangul compatibility jamo
++		{ 0, 0, table_korean_symbols, V_ARRAYSIZE( table_korean_symbols ) },
++		{ 0, 0, table_hangul_ksx1001, V_ARRAYSIZE( table_hangul_ksx1001 ) },
++		};
++
++		// 버튼·제목용 흐림 글꼴과 큰 글꼴은 번역 문구만 그리므로 번역에 쓰인 음절만 올린다.
++		// 2,350자를 다 올리면 1080p에서 글꼴 하나가 32MB(4096x2048)를 넘어 메모리와 첫 실행 시간이 크게 는다.
++		const bool menuOnly = !stricmp( font->GetName(), DEFAULT_MENUFONT ) &&
++			( font->GetBlur() > 0 || font->GetTall() > (int)( UI_MED_CHAR_HEIGHT * uiStatic.scaleY ) + 1 );
++
++		if( menuOnly )
++			koreanRange[V_ARRAYSIZE( koreanRange ) - 1] = charRange_t{ 0, 0, table_hangul_menu, V_ARRAYSIZE( table_hangul_menu ) };
++
++		font->UploadGlyphsForRanges( koreanRange, V_ARRAYSIZE( koreanRange ) );
++		return;
++	}
++
+ 	font->UploadGlyphsForRanges( range, V_ARRAYSIZE( range ) );
+@@ -542,2 +581,11 @@ bool CFontManager::FindFontDataFile( const char *name, int tall, int weight, int
+ {
++	if( UI_KoreanFontsActive() )
++	{
++		if( weight >= 600 && EngFuncs::FileExists( KOREAN_FONT_BOLD ))
++			Q_strncpy( dataFile, KOREAN_FONT_BOLD, dataFileChars );
++		else
++			Q_strncpy( dataFile, KOREAN_FONT_REGULAR, dataFileChars );
++		return true;
++	}
++
+ 	if( !strcmp( name, "Trebuchet MS" ))
+diff --git a/font/FontManager.h b/font/FontManager.h
+index edb77f2..1dd4b38 100644
+--- a/font/FontManager.h
++++ b/font/FontManager.h
+@@ -96,2 +96,4 @@ extern CFontManager *g_FontMgr;
+ 
++bool UI_KoreanFontsActive( void );
++
+ #endif // FONTMANAGER_H
+diff --git a/menus/CreateGame.cpp b/menus/CreateGame.cpp
+index 237a633..811c05e 100644
+--- a/menus/CreateGame.cpp
++++ b/menus/CreateGame.cpp
+@@ -199,3 +199,4 @@ void CMenuMapListModel::Update( void )
+ 		}
+-		Q_strncpy( map.desc, token, sizeof( map.desc ));
++		// 한국어화: 엔진이 제목 없는 맵에 붙이는 "No Title"도 번역 사전으로 바꾼다
++		Q_strncpy( map.desc, !strcmp( token, "No Title" ) ? L( "No Title" ) : token, sizeof( map.desc ));
+ 
+diff --git a/menus/client/ClientWindow.cpp b/menus/client/ClientWindow.cpp
+index 7d67022..580f292 100644
+--- a/menus/client/ClientWindow.cpp
++++ b/menus/client/ClientWindow.cpp
+@@ -104,2 +104,16 @@ CMenuAction *CClientWindow::AddButton( int key, const char *name, Point pos, CEv
+ 		name++;
++
++	// 한국어화: 스팀 한국어판은 단축키를 "자동 구입(&A)"처럼 뒤에 붙인다.
++	// 영어판("&A AUTO-BUY" → "A AUTO-BUY")과 같은 모양이 되도록 "A 자동 구입"으로 바꾼다.
++	char localized[256];
++	const char *amp = strstr( name, "(&" );
++	if ( amp && amp[2] && amp[3] == ')' )
++	{
++		int head = amp - name;
++		while ( head > 0 && name[head - 1] == ' ' )
++			head--;
++		snprintf( localized, sizeof( localized ), "%c %.*s%s", amp[2], head, name, amp + 4 );
++		name = localized;
++	}
++
+ 	act->SetText( name );
