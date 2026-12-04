@@ -1,0 +1,589 @@
+diff --git a/android/app/build.gradle b/android/app/build.gradle
+index 016139f..50244b1 100644
+--- a/android/app/build.gradle
++++ b/android/app/build.gradle
+@@ -49,2 +49,10 @@ android {
+ 
++		// 한국어판: 비밀값 없이도 늘 같은 키로 서명해 다음 빌드를 덮어 설치할 수 있게 한다
++		korean {
++			storeFile = file("../korean-sign.jks")
++			storePassword = "cs16korean"
++			keyAlias = "cs16korean"
++			keyPassword = "cs16korean"
++		}
++
+ 		continuous {
+@@ -76,4 +84,5 @@ android {
+ 			initWith(getByName("release"))
+-			applicationIdSuffix = ".test"
+-			signingConfig = signingConfigs.continuous
++			// 한국어판: 공식판(.test)과 함께 설치되도록 패키지 이름을 따로 쓴다
++			applicationIdSuffix = ".korean"
++			signingConfig = System.getenv('KEYSTORE_FILE_PATH') != null ? signingConfigs.continuous : signingConfigs.korean
+ 
+diff --git a/android/app/src/main/res/values/strings.xml b/android/app/src/main/res/values/strings.xml
+index 6c97c86..30c8054 100644
+--- a/android/app/src/main/res/values/strings.xml
++++ b/android/app/src/main/res/values/strings.xml
+@@ -2,3 +2,3 @@
+ <resources>
+-    <string name="app_name">CS16Client</string>
++    <string name="app_name">CS 1.6 한국어</string>
+ </resources>
+\ No newline at end of file
+diff --git a/cl_dll/draw_util.cpp b/cl_dll/draw_util.cpp
+index 03628c5..d863cf8 100644
+--- a/cl_dll/draw_util.cpp
++++ b/cl_dll/draw_util.cpp
+@@ -95,2 +95,5 @@ int DrawUtils::DrawHudString( int xpos, int ypos, int iMaxX, const char *str, in
+ {
++	if( HudTTF_Active() )
++		return HudTTF_DrawString( xpos, ypos, iMaxX, str, r, g, b );
++
+ 	char *szIt = (char *)str;
+@@ -152,2 +155,5 @@ int DrawUtils::DrawHudStringReverse( int xpos, int ypos, int iMinX, const char *
+ {
++	if( HudTTF_Active() )
++		return HudTTF_DrawStringReverse( xpos, ypos, iMinX, szString, r, g, b );
++
+ 	int first_xpos = xpos;
+@@ -402,2 +408,5 @@ int DrawUtils::HudStringLen( const char *szIt, float scale )
+ {
++	if( HudTTF_Active() )
++		return HudTTF_StringLen( szIt );
++
+ 	int l;
+diff --git a/cl_dll/hud.cpp b/cl_dll/hud.cpp
+index 9ae956c..704037a 100644
+--- a/cl_dll/hud.cpp
++++ b/cl_dll/hud.cpp
+@@ -332,2 +332,3 @@ void CHud :: Init( void )
+ 	hud_textmode = CVAR_CREATE( "hud_textmode", "0", FCVAR_ARCHIVE );
++	HudTTF_Init(); // 한국어화: 게임 중 글자 TTF 출력
+ 	hud_colored  = CVAR_CREATE( "hud_colored", "0", FCVAR_ARCHIVE );
+@@ -473,2 +474,4 @@ void CHud :: VidInit( void )
+ 
++	HudTTF_VidInit();
++
+ 	m_iRes = 640;
+diff --git a/cl_dll/hud.h b/cl_dll/hud.h
+index 0047462..d981b36 100644
+--- a/cl_dll/hud.h
++++ b/cl_dll/hud.h
+@@ -693,2 +693,3 @@ public:
+ 	void MessageAdd( client_textmessage_t *newMessage );
++	void MessageDrawScanTTF( client_textmessage_t *pMessage, float time ); // 한국어화
+ 	void MessageDrawScan( client_textmessage_t *pMessage, float time );
+@@ -963,2 +964,4 @@ private:
+ 
++#include "hud_ttf.h"
++
+ class CHud
+@@ -1012,2 +1015,4 @@ public:
+ 	{
++		if( HudTTF_Active() )
++			return HudTTF_CharWidth( ch );
+ 		return m_scrinfo.charWidths[ ch ];
+@@ -1017,2 +1022,4 @@ public:
+ 	{
++		if( HudTTF_Active() )
++			return HudTTF_LineHeight();
+ 		return m_scrinfo.iCharHeight;
+diff --git a/cl_dll/hud/scoreboard.cpp b/cl_dll/hud/scoreboard.cpp
+index 598f8ea..3b9dab7 100644
+--- a/cl_dll/hud/scoreboard.cpp
++++ b/cl_dll/hud/scoreboard.cpp
+@@ -209,3 +209,4 @@ bool CHudScoreboard :: ShouldDrawScoreboard() const
+ // Y positions
+-#define ROW_GAP  15
++// 한국어화: TTF 글자는 엔진 글꼴보다 키가 커서 줄이 겹치므로 글자 높이에 맞춰 넓힌다
++#define ROW_GAP  ( HudTTF_Active() ? max( 15, gHUD.GetCharHeight() + 1 ) : 15 )
+ 
+diff --git a/cl_dll/hud/spectator_gui.cpp b/cl_dll/hud/spectator_gui.cpp
+index 991ebdd..ce2970f 100644
+--- a/cl_dll/hud/spectator_gui.cpp
++++ b/cl_dll/hud/spectator_gui.cpp
+@@ -43,2 +43,9 @@ version.
+ 
++// 한국어화: 번역 사전에 키가 있으면 번역문, 없으면 영어 원문
++static const char *SpecL( const char *key, const char *fallback )
++{
++	const char *str = Localize( key );
++	return ( str && str != key && str[0] ) ? str : fallback;
++}
++
+ #define XPOS( x ) ( (x) / 16.0f )
+@@ -243,6 +250,11 @@ int CHudSpectatorGui::Draw( float flTime )
+ 		{ // draw team here
+-			int iLen = DrawUtils::HudStringLen("Counter-Terrorists:" );
+-
+-			DrawUtils::DrawHudString( INT_XPOS(12.5) - iLen - 50 , INT_YPOS(2) * 0.25, INT_XPOS(12.5) - 50, "Counter-Terrorists:", r, g, b );
+-			DrawUtils::DrawHudString( INT_XPOS(12.5) - iLen - 50, INT_YPOS(2) * 0.5, INT_XPOS(12.5) - 50, "Terrorists:", r, g, b );
++			// 한국어화: 팀 이름을 번역 사전에서 가져온다(없으면 영어)
++			static char szCT[64], szTer[64];
++			snprintf( szCT, sizeof( szCT ), "%s:", SpecL( "Cstrike_ScoreBoard_CT", "Counter-Terrorists" ));
++			snprintf( szTer, sizeof( szTer ), "%s:", SpecL( "Cstrike_ScoreBoard_Ter", "Terrorists" ));
++			int iLenCT = DrawUtils::HudStringLen( szCT ), iLenTer = DrawUtils::HudStringLen( szTer );
++			int iLen = iLenCT > iLenTer ? iLenCT : iLenTer;
++
++			DrawUtils::DrawHudString( INT_XPOS(12.5) - iLen - 50 , INT_YPOS(2) * 0.25, INT_XPOS(12.5) - 50, szCT, r, g, b );
++			DrawUtils::DrawHudString( INT_XPOS(12.5) - iLen - 50, INT_YPOS(2) * 0.5, INT_XPOS(12.5) - 50, szTer, r, g, b );
+ 			// count
+@@ -261,5 +273,5 @@ int CHudSpectatorGui::Draw( float flTime )
+ 			if( m_menuFlags & MENU_OPTIONS )
+-				DrawButtonWithText(INT_XPOS(0.5),  INT_YPOS(8.5), INT_XPOS(4), INT_YPOS(1), "Options", r, g, b, true);
++				DrawButtonWithText(INT_XPOS(0.5),  INT_YPOS(8.5), INT_XPOS(4), INT_YPOS(1), SpecL( "SPECT_OPTIONS", "Options" ), r, g, b, true);
+ 			else
+-				DrawButtonWithText(INT_XPOS(0.5),  INT_YPOS(8.5), INT_XPOS(4), INT_YPOS(1), "Options", r, g, b );
++				DrawButtonWithText(INT_XPOS(0.5),  INT_YPOS(8.5), INT_XPOS(4), INT_YPOS(1), SpecL( "SPECT_OPTIONS", "Options" ), r, g, b );
+ 			// arrow on right part of button: down when closed, up when open
+@@ -284,5 +296,5 @@ int CHudSpectatorGui::Draw( float flTime )
+ 			if( m_menuFlags & MENU_SPEC_OPTIONS )
+-				DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(8.5), INT_XPOS(4), INT_YPOS(1), "Spectate Options", r, g, b, true);
++				DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(8.5), INT_XPOS(4), INT_YPOS(1), SpecL( "CS16Client_Spectate_Options", "Spectate Options" ), r, g, b, true);
+ 			else
+-				DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(8.5), INT_XPOS(4), INT_YPOS(1), "Spectate Options", r, g, b );
++				DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(8.5), INT_XPOS(4), INT_YPOS(1), SpecL( "CS16Client_Spectate_Options", "Spectate Options" ), r, g, b );
+ 			// arrow on right part of button: down when closed, up when open
+@@ -296,4 +308,4 @@ int CHudSpectatorGui::Draw( float flTime )
+ 		{
+-			DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(2.5), INT_XPOS(4), INT_YPOS(1), "Close", r, g, b );
+-			DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(3.5), INT_XPOS(4), INT_YPOS(1), "Help", r, g, b );
++			DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(2.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_Close", "Close" ), r, g, b );
++			DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(3.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_Help", "Help" ), r, g, b );
+ 			
+@@ -303,5 +315,5 @@ int CHudSpectatorGui::Draw( float flTime )
+ 				if( m_menuFlags & MENU_OPTIONS_SETTINGS )
+-					DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(4.5), INT_XPOS(4), INT_YPOS(1), "Settings", r, g, b, true );
++					DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(4.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_Settings", "Settings" ), r, g, b, true );
+ 				else
+-					DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(4.5), INT_XPOS(4), INT_YPOS(1), "Settings", r, g, b );
++					DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(4.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_Settings", "Settings" ), r, g, b );
+ 
+@@ -310,3 +322,3 @@ int CHudSpectatorGui::Draw( float flTime )
+ 
+-			DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(5.5), INT_XPOS(4), INT_YPOS(1), "Picture-in-Picture", r, g, b );
++			DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(5.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_PIP", "Picture-in-Picture" ), r, g, b );
+ 			if( gHUD.m_Spectator.m_pip && gHUD.m_Spectator.m_pip->value != INSET_OFF )
+@@ -314,3 +326,3 @@ int CHudSpectatorGui::Draw( float flTime )
+ 
+-			DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(6.5), INT_XPOS(4), INT_YPOS(1), "Autodirector", r, g, b );
++			DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(6.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_Auto_Director", "Autodirector" ), r, g, b );
+ 			if( gHUD.m_Spectator.m_autoDirector && gHUD.m_Spectator.m_autoDirector->value )
+@@ -318,3 +330,3 @@ int CHudSpectatorGui::Draw( float flTime )
+ 
+-			DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(7.5), INT_XPOS(4), INT_YPOS(1), "Show scores", r, g, b );
++			DrawButtonWithText(INT_XPOS(0.5), INT_YPOS(7.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_Show_Scores", "Show scores" ), r, g, b );
+ 			if( gHUD.m_Scoreboard.m_bForceDraw || gHUD.m_Scoreboard.m_bShowscoresHeld )
+@@ -324,3 +336,3 @@ int CHudSpectatorGui::Draw( float flTime )
+ 			{
+-				DrawButtonWithText(INT_XPOS(4.5), INT_YPOS(4.5), INT_XPOS(4), INT_YPOS(1), "Chat messages", r, g, b );
++				DrawButtonWithText(INT_XPOS(4.5), INT_YPOS(4.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_Chat_Messages", "Chat messages" ), r, g, b );
+ 				if( gHUD.m_Spectator.m_HUD_saytext && gHUD.m_Spectator.m_HUD_saytext->value )
+@@ -328,3 +340,3 @@ int CHudSpectatorGui::Draw( float flTime )
+ 
+-				DrawButtonWithText(INT_XPOS(4.5), INT_YPOS(5.5), INT_XPOS(4), INT_YPOS(1), "Show status", r, g, b );
++				DrawButtonWithText(INT_XPOS(4.5), INT_YPOS(5.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_Show_Status", "Show status" ), r, g, b );
+ 				if( gHUD.m_Spectator.m_drawstatus && gHUD.m_Spectator.m_drawstatus->value )
+@@ -332,3 +344,3 @@ int CHudSpectatorGui::Draw( float flTime )
+ 
+-				DrawButtonWithText(INT_XPOS(4.5), INT_YPOS(6.5), INT_XPOS(4), INT_YPOS(1), "View cone", r, g, b );
++				DrawButtonWithText(INT_XPOS(4.5), INT_YPOS(6.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_View_Cone", "View cone" ), r, g, b );
+ 				if( gHUD.m_Spectator.m_drawcone && gHUD.m_Spectator.m_drawcone->value )
+@@ -336,3 +348,3 @@ int CHudSpectatorGui::Draw( float flTime )
+ 
+-				DrawButtonWithText(INT_XPOS(4.5), INT_YPOS(7.5), INT_XPOS(4), INT_YPOS(1), "Player names", r, g, b );
++				DrawButtonWithText(INT_XPOS(4.5), INT_YPOS(7.5), INT_XPOS(4), INT_YPOS(1), SpecL( "Valve_Player_Names", "Player names" ), r, g, b );
+ 				if( gHUD.m_Spectator.m_drawnames && gHUD.m_Spectator.m_drawnames->value )
+@@ -344,8 +356,8 @@ int CHudSpectatorGui::Draw( float flTime )
+ 		{
+-			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(2.5), INT_XPOS(4), INT_YPOS(1), "Chase Map Overview", r, g, b );
+-			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(3.5), INT_XPOS(4), INT_YPOS(1), "Free Map Overview", r, g, b );
+-			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(4.5), INT_XPOS(4), INT_YPOS(1), "First Person", r, g, b );
+-			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(5.5), INT_XPOS(4), INT_YPOS(1), "Free look", r, g, b );
+-			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(6.5), INT_XPOS(4), INT_YPOS(1), "Free Chase Camera", r, g, b );
+-			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(7.5), INT_XPOS(4), INT_YPOS(1), "Locked Chase Camera", r, g, b );
++			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(2.5), INT_XPOS(4), INT_YPOS(1), SpecL( "OBS_MAP_CHASE", "Chase Map Overview" ), r, g, b );
++			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(3.5), INT_XPOS(4), INT_YPOS(1), SpecL( "OBS_MAP_FREE", "Free Map Overview" ), r, g, b );
++			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(4.5), INT_XPOS(4), INT_YPOS(1), SpecL( "OBS_IN_EYE", "First Person" ), r, g, b );
++			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(5.5), INT_XPOS(4), INT_YPOS(1), SpecL( "OBS_ROAMING", "Free look" ), r, g, b );
++			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(6.5), INT_XPOS(4), INT_YPOS(1), SpecL( "OBS_CHASE_FREE", "Free Chase Camera" ), r, g, b );
++			DrawButtonWithText(INT_XPOS(11.5), INT_YPOS(7.5), INT_XPOS(4), INT_YPOS(1), SpecL( "OBS_CHASE_LOCKED", "Locked Chase Camera" ), r, g, b );
+ 		}
+@@ -373,3 +385,3 @@ void CHudSpectatorGui::CalcAllNeededData( )
+ 		szMapNameStripped[strlen(szMapNameStripped) - 4] = '\0';
+-		snprintf( label.m_szMap, sizeof( label.m_szMap ), "Map: %s", szMapNameStripped );
++		snprintf( label.m_szMap, sizeof( label.m_szMap ), "%s: %s", SpecL( "Cstrike_TitlesTXT_Spec_Map", "Map" ), szMapNameStripped );
+ 	}
+diff --git a/cl_dll/hud_redraw.cpp b/cl_dll/hud_redraw.cpp
+index 9901bba..1572805 100644
+--- a/cl_dll/hud_redraw.cpp
++++ b/cl_dll/hud_redraw.cpp
+@@ -124,2 +124,6 @@ int CHud :: Redraw( float flTime, int intermission )
+ 
++	// 한국어화: 엔진 글꼴 대신 TTF로 그리는 중앙 메시지·알림 줄
++	if( m_pCvarDraw->value && HudTTF_Active() )
++		HudTTF_DrawOverlay( flTime );
++
+ 	// are we in demo mode? do we need to draw the logo in the top corner?
+diff --git a/cl_dll/include/draw_util.h b/cl_dll/include/draw_util.h
+index 1fa2af1..5f422c1 100644
+--- a/cl_dll/include/draw_util.h
++++ b/cl_dll/include/draw_util.h
+@@ -46,2 +46,4 @@ int Con_UtfProcessCharForce( int in );
+ 
++#include "hud_ttf.h"
++
+ class DrawUtils
+@@ -97,3 +99,9 @@ public:
+ 	{
+-		if ( gHUD.hud_textmode->value )
++		if ( HudTTF_Active() )
++		{
++			int ret = HudTTF_DrawString( x, y, 9999, string, color[0] * 255, color[1] * 255, color[2] * 255 );
++			color[0] = color[1] = color[2] = 1.0f;
++			return ret;
++		}
++		else if ( gHUD.hud_textmode->value )
+ 		{
+@@ -109,3 +117,3 @@ public:
+ 	{
+-		if ( gHUD.hud_textmode->value )
++		if ( HudTTF_Active() || gHUD.hud_textmode->value )
+ 			color[0] = r, color[1] = g, color[2] = b;
+@@ -117,3 +125,3 @@ public:
+ 	{
+-		if ( gHUD.hud_textmode->value )
++		if ( HudTTF_Active() || gHUD.hud_textmode->value )
+ 			color[0] = r / 255.0f, color[1] = g / 255.0f, color[2] = b / 255.0f;
+@@ -125,3 +133,5 @@ public:
+ 	{
+-		if ( gHUD.hud_textmode->value )
++		if ( HudTTF_Active() )
++			return HudTTF_StringLen( szIt );
++		else if ( gHUD.hud_textmode->value )
+ 		{
+@@ -141,3 +151,5 @@ public:
+ 	{
+-		if ( gHUD.hud_textmode->value )
++		if ( HudTTF_Active() )
++			*height = HudTTF_LineHeight(), *width = HudTTF_StringLen( szIt );
++		else if ( gHUD.hud_textmode->value )
+ 			*height = 13, *width = HudStringLen( (char *)szIt );
+@@ -150,2 +162,4 @@ public:
+ 		int ret;
++		if( HudTTF_Active() )
++			return HudTTF_DrawChar( x, y, number, r, g, b );
+ 		if( scale && g_iMobileAPIVersion )
+diff --git a/cl_dll/menu.cpp b/cl_dll/menu.cpp
+index 6775e27..47e570e 100644
+--- a/cl_dll/menu.cpp
++++ b/cl_dll/menu.cpp
+@@ -119,3 +119,3 @@ int CHudMenu :: Draw( float flTime )
+ 		DrawUtils::DrawHudString( x, y, ScreenWidth - margin, g_szMenuString + i, 255, 255, 255 );
+-		y += 24;
++		y += HudTTF_Active() ? max( 24, gHUD.GetCharHeight() + 2 ) : 24;
+ 
+diff --git a/cl_dll/message.cpp b/cl_dll/message.cpp
+index a3d14df..f6891ff 100644
+--- a/cl_dll/message.cpp
++++ b/cl_dll/message.cpp
+@@ -28,2 +28,4 @@
+ 
++const char *TitlesTXT_Localized( const char *name );
++
+ static int Utf8StringLen(const char *pszText)
+@@ -206,3 +208,4 @@ void CHudMessage::MessageScanNextChar( void )
+ 	{
+-		if ( m_parms.x >= 0 && m_parms.y >= 0 && (m_parms.x + gHUD.GetCharWidth( m_parms.text )) <= ScreenWidth )
++		int charW = HudTTF_Active() ? HudTTF_CharWidth( m_parms.text ) : gHUD.GetCharWidth( m_parms.text );
++		if ( m_parms.x >= 0 && m_parms.y >= 0 && (m_parms.x + charW) <= ScreenWidth )
+ 			DrawUtils::TextMessageDrawChar( m_parms.x, m_parms.y, m_parms.text, m_parms.pMessage->r2, m_parms.pMessage->g2, m_parms.pMessage->b2 );
+@@ -253,4 +256,84 @@ void CHudMessage::MessageScanStart( void )
+ 
++// 한국어화: UTF-8 코드포인트 단위로 줄 폭을 재고 본고딕 TTF로 그린다(효과·위치 계산은 원본과 동일)
++void CHudMessage::MessageDrawScanTTF( client_textmessage_t *pMessage, float time )
++{
++	const char *pText = pMessage->pMessage;
++	const int lineH = gHUD.GetCharHeight();
++	int length = 0, width = 0;
++
++	m_parms.lines = 1;
++	m_parms.time = time;
++	m_parms.pMessage = pMessage;
++	m_parms.totalWidth = 0;
++
++	while( *pText )
++	{
++		if( *pText == '\n' )
++		{
++			m_parms.lines++;
++			if( width > m_parms.totalWidth )
++				m_parms.totalWidth = width;
++			width = 0;
++			pText++;
++			continue;
++		}
++
++		int cp = HudTTF_NextCodepoint( &pText );
++		width += HudTTF_CharWidth( cp );
++		length++;
++	}
++	if( width > m_parms.totalWidth )
++		m_parms.totalWidth = width;
++
++	m_parms.length = length;
++	m_parms.totalHeight = m_parms.lines * lineH;
++	m_parms.y = YPosition( pMessage->y, m_parms.totalHeight );
++	m_parms.charTime = 0;
++
++	MessageScanStart();
++
++	pText = pMessage->pMessage;
++	for( int i = 0; i < m_parms.lines; i++ )
++	{
++		int line[512];
++		m_parms.lineLength = 0;
++		m_parms.width = 0;
++
++		while( *pText && *pText != '\n' )
++		{
++			int cp = HudTTF_NextCodepoint( &pText );
++			if( m_parms.lineLength < (int)( sizeof( line ) / sizeof( line[0] )))
++			{
++				line[m_parms.lineLength++] = cp;
++				m_parms.width += HudTTF_CharWidth( cp );
++			}
++		}
++		if( *pText == '\n' )
++			pText++;
++
++		m_parms.x = XPosition( pMessage->x, m_parms.width, m_parms.totalWidth );
++
++		for( int j = 0; j < m_parms.lineLength; j++ )
++		{
++			m_parms.text = line[j];
++			int next = m_parms.x + HudTTF_CharWidth( m_parms.text );
++
++			MessageScanNextChar();
++
++			if( m_parms.x >= 0 && m_parms.y >= 0 && next <= ScreenWidth )
++				m_parms.x += HudTTF_DrawChar( m_parms.x, m_parms.y, m_parms.text, m_parms.r, m_parms.g, m_parms.b );
++		}
++
++		m_parms.y += lineH;
++	}
++}
++
+ void CHudMessage::MessageDrawScan( client_textmessage_t *pMessage, float time )
+ {
++	if( HudTTF_Active() )
++	{
++		MessageDrawScanTTF( pMessage, time );
++		return;
++	}
++
+ 	int i, j, length, width;
+@@ -482,2 +565,7 @@ void CHudMessage::MessageAdd( const char *pName, float time, qboolean hintMessag
+ 				}
++				else if( const char *override = TitlesTXT_Localized( tempMessage->pName ))
++				{
++					// 한국어화: 영어로 남은 titles.txt 항목을 번역문으로 바꾼다
++					message = AllocMessage( override, tempMessage );
++				}
+ 				else
+diff --git a/cl_dll/saytext.cpp b/cl_dll/saytext.cpp
+index f903c70..156c0f6 100644
+--- a/cl_dll/saytext.cpp
++++ b/cl_dll/saytext.cpp
+@@ -318,2 +318,15 @@ int CHudSayText :: MsgFunc_SayText( const char *pszName, int iSize, void *pbuf )
+ 				numArgs = sayTextFmt[i].numArgs;
++
++				// 한국어화: 번역 파일에 채팅 형식이 있으면(스팀판과 같은 방식) 그것을 쓴다
++				// 스팀 형식의 \x02(이름 색)는 이 클라이언트의 \x03(팀 색)으로 바꾼다
++				static char localizedFmt[256];
++				const char *loc = Localize( sayTextFmt[i].key );
++				if( loc && loc != sayTextFmt[i].key && loc[0] && loc[0] != '#' )
++				{
++					strncpy( localizedFmt, loc, sizeof( localizedFmt ) - 1 );
++					localizedFmt[sizeof( localizedFmt ) - 1] = 0;
++					for( char *c = localizedFmt; *c; c++ )
++						if( *c == '\x02' ) *c = '\x03';
++					fmt_tran = localizedFmt;
++				}
+ 				break;
+@@ -471,4 +484,4 @@ void CHudSayText :: EnsureTextFitsInOneLineAndWrapIfHaveTo( int line )
+ 
+-			char buf[2];
+-			buf[1] = 0;
++			char buf[8];
++			memset( buf, 0, sizeof( buf ));
+ 
+@@ -477,4 +490,21 @@ void CHudSayText :: EnsureTextFitsInOneLineAndWrapIfHaveTo( int line )
+ 
+-			buf[0] = *x;  // get the length of the current character
+-			DrawUtils::ConsoleStringSize( buf, &tmp_len, &line_height );
++			const unsigned char uc = (unsigned char)*x;
++			if( HudTTF_Active() && ( uc & 0xC0 ) == 0x80 )
++			{
++				// 한국어화: UTF-8 연속 바이트는 앞 글자에서 폭을 이미 셌다
++				tmp_len = 0;
++			}
++			else if( HudTTF_Active() && uc >= 0xC0 )
++			{
++				// 한국어화: 한 글자(UTF-8 묶음) 단위로 폭을 잰다
++				int seqLen = uc >= 0xF0 ? 4 : uc >= 0xE0 ? 3 : 2;
++				for( int k = 0; k < seqLen && x[k]; k++ )
++					buf[k] = x[k];
++				DrawUtils::ConsoleStringSize( buf, &tmp_len, &line_height );
++			}
++			else
++			{
++				buf[0] = *x;  // get the length of the current character
++				DrawUtils::ConsoleStringSize( buf, &tmp_len, &line_height );
++			}
+ 			length += tmp_len;
+@@ -484,3 +514,3 @@ void CHudSayText :: EnsureTextFitsInOneLineAndWrapIfHaveTo( int line )
+ 				if ( !last_break )
+-					last_break = x-1;
++					last_break = HudTTF_Active() ? x : x-1; // 한국어화: 글자 중간에서 자르지 않기
+ 
+diff --git a/cl_dll/statusbar.cpp b/cl_dll/statusbar.cpp
+index a33f2e0..fae90cf 100644
+--- a/cl_dll/statusbar.cpp
++++ b/cl_dll/statusbar.cpp
+@@ -31,4 +31,15 @@
+ 
++const char *TitlesTXT_Localized( const char *name ); // text_message.cpp
++
+ inline void InsertTextMsg( char *szDst, size_t sLen, const char *szMsgName)
+ {
++	// 한국어화: titles.txt 항목이 영어로만 있어도 Cstrike_TitlesTXT_<이름> 번역을 먼저 쓴다
++	const char *localized = TitlesTXT_Localized( szMsgName );
++	if( localized )
++	{
++		strncpy( szDst, localized, sLen );
++		szDst[sLen-1] = 0;
++		return;
++	}
++
+ 	client_textmessage_t *msg = TextMessageGet(szMsgName);
+diff --git a/cl_dll/text_message.cpp b/cl_dll/text_message.cpp
+index c298877..5a04b7e 100644
+--- a/cl_dll/text_message.cpp
++++ b/cl_dll/text_message.cpp
+@@ -44,2 +44,4 @@ int CHudTextMessage::Init(void)
+ // the new value is pushed into dst_buffer
++const char *TitlesTXT_Localized( const char *name );
++
+ char *CHudTextMessage::LocaliseTextString( const char *msg, char *dst_buffer, int buffer_size )
+@@ -82,2 +84,6 @@ char *CHudTextMessage::LocaliseTextString( const char *msg, char *dst_buffer, in
+ 
++			const char *override = NULL;
++			if( clmsg->pMessage[0] != '#' )
++				override = TitlesTXT_Localized( word_buf );
++
+ 			if(clmsg->pMessage[0] == '#')
+@@ -87,2 +93,9 @@ char *CHudTextMessage::LocaliseTextString( const char *msg, char *dst_buffer, in
+ 			}
++			else if( override )
++			{
++				// 한국어화: 영어로 남은 titles.txt 항목(무전 메뉴 등)을 번역문으로 바꿔 넣는다
++				for( const char *wsrc = override; *wsrc != 0 && dst < dst_buffer + len - 1; wsrc++, dst++ )
++					*dst = *wsrc;
++				*dst = 0;
++			}
+ 			else
+@@ -118,2 +131,19 @@ char *CHudTextMessage::BufferedLocaliseTextString( const char *msg )
+ // Simplified version of LocaliseTextString;  assumes string is only one word
++// 한국어화: 스팀판 클라이언트처럼 titles.txt 항목 이름에 맞는 "Cstrike_TitlesTXT_<이름>" 번역이 있으면 그것을 쓴다
++// (스팀 한국어판 titles.txt에는 무전 문구·합류 알림 등 90개가 영어로 남아 있다)
++const char *TitlesTXT_Localized( const char *name )
++{
++	if( !name || !name[0] )
++		return NULL;
++
++	char key[256];
++	snprintf( key, sizeof( key ), "Cstrike_TitlesTXT_%s", name );
++
++	const char *loc = Localize( key );
++	if( loc == key ) // 사전에 없음
++		return NULL;
++
++	return loc;
++}
++
+ char *CHudTextMessage::LookupString( char *msg, int *msg_dest )
+@@ -130,3 +160,14 @@ char *CHudTextMessage::LookupString( char *msg, int *msg_dest )
+ 		if ( !clmsg || !(clmsg->pMessage) )
++		{
++			// 한국어화: titles.txt에 없는 서버 문구도 번역 사전에서 찾아본다
++			const char *loc = TitlesTXT_Localized( msg + 1 );
++			if( loc )
++				return (char *)loc;
++
++			loc = Localize( msg );
++			if( loc && loc != msg )
++				return (char *)loc;
++
+ 			return (char*)msg; // lookup failed, so return the original string
++		}
+ 				
+@@ -143,2 +184,6 @@ char *CHudTextMessage::LookupString( char *msg, int *msg_dest )
+ 
++		const char *override = TitlesTXT_Localized( msg + 1 );
++		if( override )
++			return (char *)override;
++
+ 		return (char*)clmsg->pMessage;
+@@ -221,2 +266,9 @@ int CHudTextMessage::MsgFunc_TextMsg( const char *pszName, int iSize, void *pbuf
+ 
++		if( HudTTF_Active() )
++		{
++			// 한국어화: 엔진 글꼴로 그리는 centerprint 대신 TTF로 같은 위치·시간 동안 표시
++			HudTTF_CenterPrint( psz );
++			break;
++		}
++
+ 		int len = DrawUtils::ConsoleStringLen( psz );
+@@ -231,2 +283,10 @@ int CHudTextMessage::MsgFunc_TextMsg( const char *pszName, int iSize, void *pbuf
+ 		Localize_Format( psz + 1, MAX_TEXTMSG_STRING - 1, msg_text, args, 4 );
++		if( HudTTF_Active() )
++		{
++			// 한국어화: 알림 줄은 TTF로 그리고, 콘솔에는 표시 표식 없이 기록만 남긴다
++			ConvertCRtoNL( psz + 1 );
++			HudTTF_NotifyPrint( psz + 1 );
++			ConsolePrint( psz + 1 );
++			break;
++		}
+ 		ConsolePrint( ConvertCRtoNL( psz ) );
+diff --git a/cl_dll/vgui_parser.cpp b/cl_dll/vgui_parser.cpp
+index 244d533..ec08a47 100644
+--- a/cl_dll/vgui_parser.cpp
++++ b/cl_dll/vgui_parser.cpp
+@@ -223,2 +223,19 @@ static void Localize_AddToDictionary( const char *name, const char *lang )
+ 		{
++			// 한국어화: 번역문 안의 \n 표기를 실제 줄바꿈으로 바꾼다(스팀 VGUI2 번역 파일 규칙)
++			for( char *src = szLocString, *dst = szLocString; ; src++, dst++ )
++			{
++				if( src[0] == '\\' && src[1] == 'n' )
++				{
++					*dst = '\n';
++					src++;
++				}
++				else
++				{
++					*dst = *src;
++				}
++
++				if( !*src )
++					break;
++			}
++
+ 			// Con_DPrintf("New token: %s %s\n", token, szLocString );
+@@ -250,2 +267,5 @@ static void Localize_InitLanguage( const char *language )
+ 	Localize_AddToDictionary( gamedir,  language );
++
++	// 한국어화: 스팀 번역에 없는 문구를 보충하는 cs16client_<언어>.txt (있을 때만)
++	Localize_AddToDictionary( "cs16client", language );
+ }
