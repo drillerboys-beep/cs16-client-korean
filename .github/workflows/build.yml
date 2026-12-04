@@ -1,0 +1,93 @@
+name: Build Korean APK
+# CS 1.6 한국어판 APK 빌드
+# FWGS/cs16-client 원본을 정해진 커밋으로 받아 한국어 패치를 적용하고 안드로이드 APK를 만든다.
+# 결과는 Actions 산출물과 릴리스(korean 태그)에 올라가며, 설치 키트 bat이 릴리스에서 내려받는다.
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+concurrency:
+  group: korean
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  UPSTREAM: FWGS/cs16-client
+  UPSTREAM_SHA: 6a6e96b
+
+jobs:
+  android:
+    name: Android (Korean)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout this repository
+        uses: actions/checkout@v5
+        with:
+          path: kr
+
+      - name: Checkout cs16-client
+        run: |
+          git clone --filter=blob:none https://github.com/${UPSTREAM}.git src
+          git -C src checkout ${UPSTREAM_SHA}
+          git -C src submodule update --init --recursive --depth 1
+          git -C src/3rdparty/yapb fetch --unshallow origin || git -C src/3rdparty/yapb fetch origin
+
+      - name: Signing key (first build creates it and saves it here)
+        run: |
+          if [ ! -f kr/sign/korean-sign.jks.b64 ]; then
+            mkdir -p kr/sign
+            keytool -genkeypair -keystore kr/sign/korean-sign.jks -storepass cs16korean -keypass cs16korean \
+              -alias cs16korean -keyalg RSA -keysize 2048 -validity 10000 \
+              -dname "CN=CS16 Korean, O=drillerboys-beep, C=KR"
+            base64 -w 76 kr/sign/korean-sign.jks > kr/sign/korean-sign.jks.b64
+            rm kr/sign/korean-sign.jks
+            git -C kr config user.name "github-actions[bot]"
+            git -C kr config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git -C kr add sign/korean-sign.jks.b64
+            git -C kr commit -m "서명 키 저장 (다음 빌드도 같은 키로 서명해 덮어 설치 가능)"
+            git -C kr push
+          fi
+          base64 -d kr/sign/korean-sign.jks.b64 > src/android/korean-sign.jks
+
+      - name: Apply Korean patches
+        run: |
+          python3 kr/tools/gen_korean_glyphs.py kr/data/menu_hangul.txt src/3rdparty/mainui_cpp/font/korean_glyphs.h
+          cp kr/add/cl_dll/hud_ttf.cpp kr/add/cl_dll/hud_ttf.h src/cl_dll/
+          git -C src apply --ignore-whitespace --verbose ../kr/patches/cs16-client.patch
+          git -C src/3rdparty/mainui_cpp apply --ignore-whitespace --verbose ../../../kr/patches/mainui_cpp.patch
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install ccache
+
+      - name: Setup Java
+        uses: actions/setup-java@v5
+        with:
+          java-version: 21
+          distribution: 'temurin'
+
+      - name: Build APK
+        working-directory: src/android
+        run: |
+          ./gradlew assembleGitContinuous
+          mv app/build/outputs/apk/git/continuous/app-git-continuous.apk ../../CS16Client-Korean.apk
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: CS16Client-Korean
+          path: CS16Client-Korean.apk
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: kr
+        run: |
+          gh release delete korean --yes --cleanup-tag || true
+          gh release create korean ../CS16Client-Korean.apk \
+            --title "CS 1.6 한국어판 APK" \
+            --notes "cs16-client ${UPSTREAM_SHA} + 한국어 패치 (패키지 su.xash.cs16client.korean)"
